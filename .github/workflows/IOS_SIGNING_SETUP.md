@@ -17,20 +17,18 @@ GitHub ActionsでiOSアプリに署名し、Cloudflare R2にアップロード�
    - fastlane matchで証明書を暗号化するためのパスワード
    - matchセットアップ時に設定したパスワード
 
-2. **CLOUDFLARE_API_TOKEN**
-   - CloudflareのAPIトークン（R2への書き込み権限が必要）
+2. **R2_ACCESS_KEY_ID** / **R2_SECRET_ACCESS_KEY**
+   - 配信用バケットだけに限定したR2のアクセスキー（Object Read & Write）
+   - バケット限定キーはR2のS3互換APIでのみ使えるため、ワークフローはAWS CLIを使います（`wrangler r2`では403になります）
 
-3. **CLOUDFLARE_ACCOUNT_ID**
-   - CloudflareのアカウントID
+### 必要なGitHub Variables
+
+- **R2_ACCOUNT_ID**: CloudflareのアカウントID（32桁の16進数）
+- **R2_BUCKET**: R2バケット名（デフォルト: `app-distribution`）
 
 > **Note**: matchリポジトリ（qtmleap/match）へのアクセスは `GITHUB_TOKEN` を自動的に使用するため、追加の認証設定は不要です。
 > matchを`readonly`モードで使用するため、Apple IDの認証も不要です。
 > CI環境のkeychain設定は `setup_ci` で自動的に行われます。
-
-### オプションのSecrets
-
-4. **R2_BUCKET_NAME**
-    - R2バケット名（デフォルト: `app-distribution`）
 
 ## fastlane matchのセットアップ
 
@@ -158,9 +156,9 @@ itms-services://?action=download-manifest&url=https://r2.example.com/app/{region
 
 ### R2アップロードエラーが発生する場合
 
-- CloudflareのAPIトークンに正しい権限があるか確認
-- バケット名が正しいか確認
-- アカウントIDが正しいか確認
+- R2のアクセスキーが対象バケットのObject Read & Write権限を持つか確認
+- `R2_BUCKET`のバケット名が正しいか確認
+- `R2_ACCOUNT_ID`が正しいか確認
 
 ### manifest.plistのURL更新
 

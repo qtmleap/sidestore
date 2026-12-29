@@ -63,10 +63,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      # Fail before the slow tool installation. The keys are tested, not exposed.
+      - name: Check R2 configuration
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'app-distribution' }}
+          HAS_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID != '' }}
+          HAS_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY != '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$HAS_R2_ACCESS_KEY_ID" == true ]] || fail "Missing secret R2_ACCESS_KEY_ID"
+          [[ "$HAS_R2_SECRET_ACCESS_KEY" == true ]] || fail "Missing secret R2_SECRET_ACCESS_KEY"
+          [[ "$R2_ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]] || fail "Variable R2_ACCOUNT_ID is missing or not 32 hex characters"
+          [[ "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || fail "Variable R2_BUCKET is not an R2 bucket name"
+          command -v aws >/dev/null || fail "The AWS CLI is not installed on this runner"
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
@@ -84,17 +94,22 @@ jobs:
 
       - name: Download unsigned IPA from R2
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET_NAME || 'app-distribution' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'app-distribution' }}
         run: |
           mkdir -p unsigned signed
 
-          # Download IPA directly from R2
-          bunx wrangler r2 object get \
-            "$R2_BUCKET/${{ matrix.app.id }}/${{ matrix.app.id }}.ipa" \
-            --file unsigned/app.ipa \
-            --remote
+          # Download IPA directly from R2 through its S3-compatible API
+          aws s3api get-object \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket "$R2_BUCKET" \
+            --key "${{ matrix.app.id }}/${{ matrix.app.id }}.ipa" \
+            unsigned/app.ipa > /dev/null
 
           echo "Downloaded IPA size: $(du -h unsigned/app.ipa | cut -f1)"
 
@@ -134,15 +149,20 @@ jobs:
 
       - name: Upload to R2
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET_NAME || 'app-distribution' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ENDPOINT: https://${{ vars.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'app-distribution' }}
         run: |
-          bunx wrangler r2 object put \
-            "$R2_BUCKET/${{ matrix.app.id }}/${{ matrix.app.id }}.ipa" \
-            --file signed/app.ipa \
-            --content-type "application/octet-stream" \
-            --remote
+          aws s3api put-object \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket "$R2_BUCKET" \
+            --key "${{ matrix.app.id }}/${{ matrix.app.id }}.ipa" \
+            --body signed/app.ipa \
+            --content-type "application/octet-stream" > /dev/null
 
           echo "✅ Uploaded: ${{ matrix.app.id }}/${{ matrix.app.id }}.ipa"
 
